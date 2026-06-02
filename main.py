@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -44,6 +45,37 @@ def normalized_screen_endpoint_x(video_path, endpoint_margin_px):
 
     margin = max(0, min(endpoint_margin_px, width - 1))
     return (width - margin) / width
+
+
+def write_latest_result(
+    run_name,
+    video_path,
+    hit_x,
+    hit_y,
+    trajectory_png,
+    board_png,
+    analysis_preview,
+    grid_trajectory_png,
+):
+    result = {
+        "success": True,
+        "run_name": run_name,
+        "hit_x": hit_x,
+        "hit_y": hit_y,
+        "video_name": video_path.name,
+        "trajectory_image": f"/output/{run_name}/{trajectory_png.name}",
+        "board_image": f"/output/{run_name}/{board_png.name}",
+        "preview_video": f"/output/{run_name}/{analysis_preview.name}",
+        "grid_trajectory_image": f"/output/{run_name}/{grid_trajectory_png.name}",
+    }
+
+    result_path = Path("output") / "latest_result.json"
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with result_path.open("w", encoding="utf-8") as result_file:
+        json.dump(result, result_file, ensure_ascii=False, indent=2)
+
+    print(f"Latest result JSON saved: {result_path}")
 
 
 def parse_args():
@@ -271,11 +303,13 @@ def run_analysis(
             flip_horizontal=flip_horizontal,
             min_motion_px=object_min_motion_px,
         )
+
         correction = correct_release_from_object_track(
             analysis_csv=analysis_csv,
             object_track_csv=object_track_csv,
             lead_frames=object_release_lead_frames,
         )
+
         if correction:
             print(
                 "Release corrected from object track: "
@@ -287,6 +321,7 @@ def run_analysis(
 
     print("\n3. 가상 다트 궤적 예측 중...")
     screen_endpoint_x = normalized_screen_endpoint_x(video_path, endpoint_margin_px)
+
     predict(
         analysis_csv=analysis_csv,
         hand=hand,
@@ -317,6 +352,7 @@ def run_analysis(
 
     print("\n4. 가상 보드 결과 이미지 생성 중...")
     hit_x, hit_y = read_hit_position(trajectory_csv)
+
     render_board(
         hit_x=hit_x,
         hit_y=hit_y,
@@ -355,6 +391,17 @@ def run_analysis(
     print(f"분석 영상: {analysis_preview}")
     print(f"격자 궤적 이미지: {grid_trajectory_png}")
 
+    write_latest_result(
+        run_name=run_name,
+        video_path=video_path,
+        hit_x=hit_x,
+        hit_y=hit_y,
+        trajectory_png=trajectory_png,
+        board_png=board_png,
+        analysis_preview=analysis_preview,
+        grid_trajectory_png=grid_trajectory_png,
+    )
+
 
 def main():
     args = parse_args()
@@ -386,6 +433,7 @@ def main():
             object_min_motion_px=args.object_min_motion_px,
             object_release_lead_frames=args.object_release_lead_frames,
         )
+
     except AdbCaptureError as exc:
         print(f"[ADB 오류] {exc}", file=sys.stderr)
         return 1

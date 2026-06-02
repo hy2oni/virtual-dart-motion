@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import subprocess
 import sys
 
@@ -7,8 +8,6 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.requests import Request
-
-from src.simulate_board import read_hit_position
 
 
 app = FastAPI()
@@ -39,30 +38,39 @@ def home(request: Request):
     )
 
 
-def find_latest_output():
+def read_latest_result():
 
-    output_dir = Path("output")
+    result_path = Path("output") / "latest_result.json"
 
-    trajectory_files = sorted(
-        output_dir.glob("*_trajectory.csv"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True
-    )
-
-    if not trajectory_files:
+    if not result_path.exists():
 
         raise FileNotFoundError(
-            "No trajectory csv found."
+            "No latest_result.json found. Root main.py must create output/latest_result.json."
         )
 
-    latest_trajectory = trajectory_files[0]
+    with result_path.open("r", encoding="utf-8") as result_file:
 
-    run_name = latest_trajectory.name.replace(
-        "_trajectory.csv",
-        ""
-    )
+        result = json.load(result_file)
 
-    return run_name
+    required_keys = {
+        "success",
+        "hit_x",
+        "hit_y",
+        "video_name",
+        "trajectory_image",
+        "board_image",
+        "preview_video",
+    }
+
+    missing_keys = required_keys - set(result.keys())
+
+    if missing_keys:
+
+        raise ValueError(
+            f"latest_result.json is missing keys: {sorted(missing_keys)}"
+        )
+
+    return result
 
 
 @app.post("/analyze")
@@ -75,79 +83,45 @@ def analyze_video():
         print("====================")
 
         result = subprocess.run(
-
             [
                 sys.executable,
                 "main.py",
                 "--adb-capture"
             ],
-
             capture_output=True,
             text=True
-
         )
 
-        print(result.stdout)
+        if result.stdout:
 
-        if result.returncode != 0:
+            print(result.stdout)
+
+        if result.stderr:
 
             print(result.stderr)
 
+        if result.returncode != 0:
+
             return {
-
                 "success": False,
-
-                "error": result.stderr
-
+                "error": result.stderr or "Root main.py failed."
             }
 
-        run_name = find_latest_output()
-
-        trajectory_csv = (
-            Path("output") /
-            f"{run_name}_trajectory.csv"
-        )
-
-        hit_x, hit_y = read_hit_position(
-            trajectory_csv
-        )
+        latest_result = read_latest_result()
 
         print("\n====================")
         print("WEB RESPONSE")
         print("====================")
-        print(f"Run name: {run_name}")
-        print(f"Hit: ({hit_x}, {hit_y})")
+        print(f"Video: {latest_result['video_name']}")
+        print(f"Hit: ({latest_result['hit_x']}, {latest_result['hit_y']})")
 
-        return {
-
-            "success": True,
-
-            "hit_x": hit_x,
-
-            "hit_y": hit_y,
-
-            "video_name":
-                f"{run_name}.mp4",
-
-            "trajectory_image":
-                f"/output/{run_name}_trajectory.png",
-
-            "board_image":
-                f"/output/{run_name}_board.png",
-
-            "preview_video":
-                f"/output/{run_name}_analysis_preview.mp4"
-
-        }
+        return latest_result
 
     except Exception as exc:
 
         print(f"[WEB ERROR] {exc}")
 
         return {
-
             "success": False,
-
             "error": str(exc)
-
         }
